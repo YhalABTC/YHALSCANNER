@@ -1991,7 +1991,7 @@ function updateCondChips(){
     const q = ign2Inputs(), D = IGN2.DEF;
     el.innerHTML = `
       <div class="chip"><span class="n">①</span><b>점화 봉</b> · 4H 완성 양봉 거래량 ≥ 직전 20봉 평균 × ${q.p4.vol} · 몸통 ≥ ${q.p4.body}%${q.d1.on?` · 1D ×${q.d1.vol}·${q.d1.body}%`:''}${q.sq.on?` · 스퀴즈 ×${q.sq.vol}·${q.sq.body}%`:''}${q.h1.on?` · 1H ×${q.h1.vol}·${q.h1.body}%`:''}</div>
-      <div class="chip"><span class="n">②</span><b>[1차]</b> 앞 ${D.quietDays}일 점화 없음 · <b>[2차-k]</b> 고점1(종가 −${D.dropPct}%로 확정) 후 ${D.secondDays}일 안 4H 기본 점화</div>
+      <div class="chip"><span class="n">②</span><b>[1차]</b> 앞 ${D.quietDays}일 점화 없음 · <b>[2차-k]</b> 고점k(종가 −${D.dropPct}%로 확정) 후 ${D.secondDays}일 안 첫 4H 기본 점화 · 고점(k+1) 은 2차-k 부터</div>
       <div class="chip">24시간 안 점화 = 한 덩어리 · 종목당 최근 ${ignDays}일 안 가장 최근 태그 1개 · OI는 표시만</div>`;
   }else if(scanMode === 'ign'){
     const v = ignInputs(), W = IGN.WIN[ignTf], B = (ignDir==='both');
@@ -2236,7 +2236,8 @@ function ign2RuleText(q, days){
     + `<br>보조: ${aux.length ? aux.join(' / ') : '없음'}`
     + `<br>덩어리: 직전 점화와 24시간 이내면 같은 덩어리 · 첫 점화가 기준`
     + `<br>[1차] = 앞 ${D.quietDays}일 점화 없음 · 고점1 = 1차부터 고가 최고 → 4H 종가 ≤ 고점 × ${(1-D.dropPct/100).toFixed(2)} 이면 확정`
-    + `<br>[2차-k] = 고점1 확정 후 ${D.secondDays}일 안 4H 기본 점화 · 종목당 최근 ${days}일 안 가장 최근 태그 1개`
+    + `<br>[2차-k] = 고점k 확정 후 ${D.secondDays}일 안 첫 4H 기본 점화 · 고점(k+1) = 2차-k 봉부터 고가 최고 → 같은 −${D.dropPct}%로 확정 (확정 전 점화는 태그 없음 · 앞 ${D.quietDays}일 점화 없으면 새 [1차])`
+    + `<br>종목당 최근 ${days}일 안 가장 최근 태그 1개`
     + `<br>OI 배수는 표시만 (조건 아님) · 1H 는 최근 ${days + D.quietDays}일만 조회`;
 }
 function ignSyncUI(){
@@ -3933,7 +3934,7 @@ function render(){
     const ign2Open = (r.ign && r.ignT!=null && r.ign2Tag) ? ign2OpenSet.has(r.symbol) : false;
     const ignFold = (r.ign && r.ignT!=null && r.ign2Tag)
       ? `<div class="rc-tagline ign2fold" data-ign2fold="${r.symbol}" style="${ign2Open?'':'display:none'}">`
-        + (r.ign2K>0 ? _tg(`고점1 대비 현재 ${ignSgn(r.ign2PbNow,1,'%')}`, `마지막 4H 종가 ÷ 고점1 − 1 · 고점1 ${r.ign2Peak!=null?(+r.ign2Peak.toPrecision(6)):'—'}`) : '')
+        + (r.ign2K>0 ? _tg(`고점${r.ign2PeakN||1} 대비 현재 ${ignSgn(r.ign2PbNow,1,'%')}`, `마지막 4H 종가 ÷ 고점${r.ign2PeakN||1} − 1 · 고점${r.ign2PeakN||1} ${r.ign2Peak!=null?(+r.ign2Peak.toPrecision(6)):'—'}`) : '')
         + (r.ign2SpotX ? _tg('[현물X]', '바이낸스 현물 상장 없음 (1000·1M 접두 포함 확인)', 'color:#f4c84b;background:rgba(244,200,75,.14);font-weight:800') : '')
         + _tg(`점화 후 ${ignAgo(r).n}봉`, `기준 봉 시작부터 지금까지 · 봉 = ⌊경과 ÷ ${tfLabel(r.ignTf)}⌋`)
         + _tg(`🧨 ▲ ${ignKST(r.ignT)} ${IGN2_KL[r.ign2Kind]||''}`, `기준 점화 봉 시작 (KST) · ${IGN2_KL[r.ign2Kind]||r.ign2Kind}${r.ign2Kind==='1d'?' (일봉 시작 = 09:00 KST)':''}${r.ignLen>1?` · 덩어리 점화 ${r.ignLen}개 (${(r.ign2Kinds||[]).map(k=>IGN2_KL[k]||k).join('·')})`:''}`, 'color:#f05a28;background:rgba(240,90,40,.15);font-weight:700')
@@ -3944,7 +3945,7 @@ function render(){
             : _tg(`OI 확인 불가${r.ignOiWhy==='bn30'?' (30일 한도)':''}`, {fetch:'OI 조회 실패', limit:'요청 한도로 OI 미조회', short:'점화 전 OI 기록 부족', bn30:'바이낸스 OI 기록은 최근 30일까지만 — 점화 직전 7일 기준 구간이 그 밖'}[r.ignOiWhy]||'OI 없음', 'color:var(--dim);background:var(--surface-2)'))
         + _tg(`OI/시총 ${r.ign2OiMcap!=null ? (r.ign2OiMcap>=10 ? r.ign2OiMcap.toFixed(0) : r.ign2OiMcap.toFixed(1))+'%' : '—'}`, r.ign2OiMcap!=null ? `OI 명목가 ÷ 시총 (CoinGecko 유통량 × 가격 ${ignUsd(r.ign2Mcap)})` : 'CoinGecko 시총 없음·조회 실패 또는 OI 없음', r.ign2OiMcap!=null ? '' : 'color:var(--dim);background:var(--surface-2)')
         + (r.ign2K>0
-            ? _tg(`고점1 대비 2차시 ${ignSgn(r.ign2Pb2,1,'%')}`, `2차 기준 봉 시가 ÷ 고점1 − 1 · 고점1 ${r.ign2Peak!=null?(+r.ign2Peak.toPrecision(6)):'—'}`)
+            ? _tg(`고점${r.ign2PeakN||1} 대비 2차시 ${ignSgn(r.ign2Pb2,1,'%')}`, `2차 기준 봉 시가 ÷ 고점${r.ign2PeakN||1} − 1 · 고점${r.ign2PeakN||1} ${r.ign2Peak!=null?(+r.ign2Peak.toPrecision(6)):'—'}`)
               + _tg(`1차→2차 ${r.ign2Days12!=null?r.ign2Days12.toFixed(1):'—'}일`, `1차 ${ignKST(r.ign2T1)} → 2차 ${ignKST(r.ign2Te)} KST (정렬 시각 기준)`)
               + _tg(`거래량 2차/1차 ×${r.ign2VolRatio!=null?r.ign2VolRatio.toFixed(2):'—'}`, '2차 기준 4H 봉 거래량 ÷ 1차 시각이 든 4H 봉 거래량')
             : '')
@@ -3955,7 +3956,7 @@ function render(){
     // 🧨 롱(새 규칙) 카드: 기본 한 줄 = (NEW) · 태그 · N.N일 전 · ▾ 상세 — 나머지 수치는 접힘 줄 (종목별 열림 상태는 세션 동안만)
     const ignLine = (r.ign && r.ignT!=null && r.ign2Tag)
       ? (r.ign2New!==false ? `<span class="reftag ign2new" title="이 이벤트를 처음 본 지 20시간 이내">NEW</span>` : '')
-        + _tg(`[${r.ign2Tag}]`, r.ign2K>0 ? `고점1 확정 후 ${IGN2.DEF.secondDays}일 안 ${r.ign2K}번째 4H 기본 점화 · 1차 ${ignKST(r.ign2T1)} KST` : `앞 ${IGN2.DEF.quietDays}일 점화 없음`, r.ign2K>0 ? 'color:#0a0e16;background:#f05a28;font-weight:800' : 'color:#f05a28;background:rgba(240,90,40,.15);font-weight:800')
+        + _tg(`[${r.ign2Tag}]`, r.ign2K>0 ? `고점${r.ign2PeakN||1} 확정 후 ${IGN2.DEF.secondDays}일 안 첫 4H 기본 점화 · 1차 ${ignKST(r.ign2T1)} KST` : `앞 ${IGN2.DEF.quietDays}일 점화 없음`, r.ign2K>0 ? 'color:#0a0e16;background:#f05a28;font-weight:800' : 'color:#f05a28;background:rgba(240,90,40,.15);font-weight:800')
         + `<span class="reftag ignago" style="color:var(--text);background:var(--surface-2)" title="기준 봉 시작 ${ignKST(r.ignT)} KST부터 지금까지">${ignAgo(r).d.toFixed(1)}일 전</span>`
         + `<span class="reftag ign2det" data-ign2det="${r.symbol}" role="button" style="color:var(--muted);background:var(--surface-2);cursor:pointer" title="상세 수치 펼치기/접기">${ign2Open?'▴ 접기':'▾ 상세'}</span>`
       : (r.ign && r.ignT!=null)
@@ -4056,7 +4057,7 @@ function render(){
       // 🧨 점화 결과의 ★ = 즐찾 추가 + 점화 정보 저장 (스캔 TF·거래소)
       if(rr && rr.ign && rr.ignT!=null && !favIgn[sym]){
         setFavIgn(sym, {t: rr.ignT, tf: rr.ignTf, ex: rr.ignEx, oi0: rr.ignOi0, px0: rr.ignPx0, src:'scan', ...(rr.ignDir==='short' ? {dir:'short'} : {}),   // dir 없음 = 롱
-          ...(rr.ign2Tag ? {tag: rr.ign2Tag, ...(rr.ign2T1!=null ? {t1: rr.ign2T1, tf1: rr.ign2T1Tf || rr.ignTf} : {}), ...(rr.ign2K > 0 && rr.ign2Peak!=null && isFinite(rr.ign2Peak) ? {peak: rr.ign2Peak} : {}), ...(rr.ign2All ? {all: rr.ign2All} : {})} : {})});
+          ...(rr.ign2Tag ? {tag: rr.ign2Tag, ...(rr.ign2T1!=null ? {t1: rr.ign2T1, tf1: rr.ign2T1Tf || rr.ignTf} : {}), ...(rr.ign2K > 0 && rr.ign2Peak!=null && isFinite(rr.ign2Peak) ? {peak: rr.ign2Peak, peakN: rr.ign2PeakN || 1} : {}), ...(rr.ign2All ? {all: rr.ign2All} : {})} : {})});
         if(isFav(sym)){ renderFavs(); render(); return; }   // 이미 즐찾(점화 정보 없음) → 해제하지 않고 점화 정보만 붙임
       }
       toggleFav(sym); render();
@@ -4982,7 +4983,7 @@ let favs = [];          // 심볼 배열
 // ── 즐겨찾기 점화 추적 — 점화 메타데이터만 저장 (고점·현재값 같은 수치는 저장 안 함, 리프레시 때 계산) ──
 const FAV_IGN_KEY = 'rsiScannerFavIgn';
 let favIgn = {};                 // {SYMBOL: {t, tf, ex, oi0, px0, src, dir?, tag?, t1?, tf1?, peak?}} — dir 'short' 만 저장, 없으면 롱
-                                 //  tag '1차'|'2차-k' · t1/tf1 = 1차 기준 · peak = 고점1 (새 규칙 기록만) · t/tf/px0/oi0 = 가장 최근 태그(2차가 있으면 2차)
+                                 //  tag '1차'|'2차-k' · t1/tf1 = 1차 기준 · peak/peakN = 그 2차 직전 확정 고점 (2차-k → 고점k · peakN 없는 예전 기록 = 고점1) · t/tf/px0/oi0 = 가장 최근 태그(2차가 있으면 2차)
                                  //  src: scan(스캔 행 ★) · auto2(★ 추가 자동 탐지) · find(🧨 점화 찾기) · manual(차트 지정) · auto(예전 자동 탐지)
 let favIgnStat = {};             // {SYMBOL: IGN.track 결과 + fund} — 메모리만
 const favIgnBusy = new Set();    // 자동 탐지 중
@@ -5083,7 +5084,7 @@ function favIgnLine(sym){
     return '';
   }
   const SRC = {auto:'자동 탐지', auto2:'자동 탐지', find:'점화 찾기', manual:'차트 지정', scan:'점화 스캔'}[g.src] || g.src;
-  const tagChip = g.tag ? `<span class="ig igtag" title="${g.t1!=null ? `1차 ${ignKST(g.t1)} KST` : ''}${g.peak!=null && isFinite(g.peak) ? ` · 고점1 ${+(+g.peak).toPrecision(6)}` : ''}${g.warn==='1h' ? ' · 1H 이력 일부' : ''}">[${escH(g.tag)}]${g.warn==='1h' ? ' ⚠' : ''}</span>` : '';
+  const tagChip = g.tag ? `<span class="ig igtag" title="${g.t1!=null ? `1차 ${ignKST(g.t1)} KST` : ''}${g.peak!=null && isFinite(g.peak) ? ` · 고점${g.peakN||1} ${+(+g.peak).toPrecision(6)}` : ''}${g.warn==='1h' ? ' · 1H 이력 일부' : ''}">[${escH(g.tag)}]${g.warn==='1h' ? ' ⚠' : ''}</span>` : '';
   const sh = g.dir === 'short';
   const head = `<span class="ig" title="점화 봉 ${ignKST(g.t)} KST · ${sh?'숏 · ':''}${escH(tfLabel(g.tf))} · ${escH((EX[g.ex]||{}).name||g.ex)} · ${escH(SRC)}">🧨 ${sh?'▼ ':''}${ignKST(g.t)} · ${((Date.now()-g.t)/86400e3).toFixed(1)}일</span>`;
   const st = favIgnStat[sym];
@@ -6414,8 +6415,10 @@ const IGN = (()=>{
 //  1차: 기준 te 앞 14일(te−14d ≤ x < te) 안에 다른 점화가 없음 (4H 기록이 그 14일을 덮을 때만)
 //  고점1: 1차 기준 4H 봉부터 완성 4H 봉 고가 최고 → 어떤 완성 4H 종가 ÷ 그 최고 − 1 ≤ −drop% 이면 확정 (확정 시각 = 그 봉 끝)
 //   확정 시각을 넘어서는 덩어리는 끊김 (확정 뒤 첫 점화는 새 덩어리)
-//  2차: 고점1 확정 후 60일 안의 4H 기본 점화. 덩어리 안 첫 4H 기본 점화가 기준 (앞선 보조 점화는 같은 덩어리지만 기준 아님). 2차-1, 2차-2 …
-//   확정된 사슬의 60일 안에서는 조용한(14일 무점화) 점화도 1차가 아니라 2차 후보로 본다. 60일이 지나면 사슬 종료
+//  2차-k: 고점k 확정 후 60일 안의 첫 4H 기본 점화 (2차-1 은 고점1 뒤). 덩어리 안 첫 4H 기본 점화가 기준 (앞선 보조 점화는 같은 덩어리지만 기준 아님)
+//   고점(k+1): 2차-k 기준 4H 봉부터 같은 방식(고가 최고 → 종가 −drop%)으로 확정 · 확정 시각에서 덩어리 끊음 · 확정 전 점화는 무태그 (사슬은 끝나지 않음 · 단 앞 14일 무점화면 새 1차)
+//   확정된 사슬의 60일 안에서는 조용한(14일 무점화) 점화도 1차가 아니라 2차 후보로 본다. 마지막 확정 고점 뒤 60일이 지나면 사슬 종료
+//   2차-k 의 고점·눌림 = 고점k (그 2차 직전 확정 고점)
 //  행: 기준 te 가 최근 rangeDays 일 안인 태그(1차/2차) 덩어리 중 가장 최근 것 1개
 const IGN2 = (()=>{
   const H = 3600e3, H4 = 4*H, DAY = 86400e3;
@@ -6474,46 +6477,54 @@ const IGN2 = (()=>{
     const clusters = [], chainsAll = [];
     let chain = null, cur = null, lastTe = -Infinity, bi = 0;
     const done4 = b4.filter(b=>b.t + H4 <= now);
-    // 사슬 고점 추적: 끝 시각 ≤ upTo 인 완성 4H 봉까지
+    // 사슬 고점 추적 (p1 = 고점1 · pN = 2차-k 뒤 고점(k+1)): 끝 시각 ≤ upTo 인 완성 4H 봉까지 · 확정 → 'confirmed' (다음 2차 대기)
     const advance = upTo=>{
-      if(!chain || chain.phase!=='p1') return;
+      if(!chain || (chain.phase!=='p1' && chain.phase!=='pN')) return;
       while(bi < done4.length && done4[bi].t + H4 <= upTo){
         const b = done4[bi++];
         if(b.t < chain.startBar) continue;
         if(b.h > chain.high){ chain.high = b.h; chain.highT = b.t; }
         if(chain.high > 0 && (b.c / chain.high - 1) * 100 <= -P.dropPct + 1e-9){
-          chain.phase = 'confirmed'; chain.peak = chain.high; chain.peakT = chain.highT; chain.tc = b.t + H4; chain.k = 0;
+          const pk = {n: chain.peaks.length + 1, peak: chain.high, peakT: chain.highT, tc: b.t + H4};
+          chain.peaks.push(pk); chain.phase = 'confirmed'; chain.peak = pk.peak; chain.peakT = pk.peakT; chain.tc = pk.tc;
           return;
         }
       }
+    };
+    // 2차-k: 고점k 확정 뒤 첫 4H 기본 점화 → 그 4H 봉부터 고점(k+1) 추적
+    const tag2 = (c, e)=>{
+      chain.k++; c.tag = '2차-' + chain.k; c.k = chain.k; c.ref = e; c.pk = chain.peaks[chain.peaks.length - 1];
+      chain.phase = 'pN'; chain.startBar = Math.floor(e.te/H4)*H4; chain.high = -Infinity; chain.highT = null;
     };
     const bar4Of = t=>{ const t4 = Math.floor(t/H4)*H4; return b4.find(b=>b.t===t4) || null; };
     for(const e of ign){
       advance(e.te);
       if(chain && chain.phase==='confirmed' && e.te - chain.tc > winMs) chain = null;     // 60일 지남 → 사슬 종료
       const joinable = cur && e.te - cur.lastTe <= P.chainMs
-        && !(cur.phase0==='p1' && chain===cur.chain && chain && chain.phase==='confirmed');  // 확정 시각에서 끊음
+        && !(chain && chain===cur.chain && chain.peaks.length > cur.nc0);  // 고점(1·N) 확정 시각에서 끊음
       if(joinable){
         cur.lastTe = e.te; cur.members.push(e);
-        // 확정 사슬 안 무태그 덩어리에 4H 기본 점화가 붙으면 그 봉을 기준으로 2차
-        if(!cur.tag && cur.phase0==='confirmed' && chain===cur.chain && e.kind==='4h' && e.te - chain.tc <= winMs){
-          chain.k++; cur.tag = '2차-' + chain.k; cur.k = chain.k; cur.ref = e;
-        }
+        // 다음 2차 대기 중인 사슬의 무태그 덩어리에 4H 기본 점화가 붙으면 그 봉을 기준으로 2차
+        if(!cur.tag && cur.phase0==='confirmed' && chain===cur.chain && chain.phase==='confirmed' && e.kind==='4h' && e.te - chain.tc <= winMs) tag2(cur, e);
         lastTe = e.te; continue;
       }
       const quiet = (lastTe < e.te - quietMs) && cover4 <= e.te - quietMs;
-      cur = {ref:e, first:e, lastTe:e.te, members:[e], tag:null, k:0, chain:null, phase0:null};
+      cur = {ref:e, first:e, lastTe:e.te, members:[e], tag:null, k:0, chain:null, phase0:null, nc0:0, pk:null};
       if(chain && chain.phase==='confirmed'){
         cur.chain = chain; cur.phase0 = 'confirmed';
-        if(e.kind==='4h'){ chain.k++; cur.tag = '2차-' + chain.k; cur.k = chain.k; }
+        if(e.kind==='4h') tag2(cur, e);
+      }else if(chain && chain.phase==='pN' && !quiet){
+        cur.chain = chain; cur.phase0 = 'pN';            // 2차 뒤 다음 고점 확정 전: 무태그 (사슬은 끝나지 않음 · 조용한 점화만 새 1차)
       }else if(quiet){
-        chain = {phase:'p1', start:e.te, startBar: Math.floor(e.te/H4)*H4, high:-Infinity, highT:null, ref:e, tc:null, id: chainsAll.length};
+        if(chain && chain.phase==='pN') chain.phase = 'ended';   // 고점 추적 중 사슬은 여기서 끝 (차트 선은 마지막 덩어리까지)
+        chain = {phase:'p1', start:e.te, startBar: Math.floor(e.te/H4)*H4, high:-Infinity, highT:null, ref:e, tc:null, id: chainsAll.length, peaks:[], k:0};
         chainsAll.push(chain);
         bi = 0;
         cur.chain = chain; cur.phase0 = 'p1'; cur.tag = '1차';
       }else if(chain){
         cur.chain = chain; cur.phase0 = chain.phase;
       }
+      if(cur.chain) cur.nc0 = cur.chain.peaks.length;    // 이 덩어리 시작 때 확정 고점 수 (늘면 끊음)
       clusters.push(cur);
       lastTe = e.te;
     }
@@ -6523,11 +6534,11 @@ const IGN2 = (()=>{
       const ch = c.chain, r = c.ref;
       const ev = {tag:c.tag, k:c.k, t:r.t, te:r.te, kind:r.kind, tf:r.tf, o:r.o, c:r.c, v:r.v, volMult:r.volMult, body:r.body,
         kinds:[...new Set(c.members.map(m=>m.kind))], members:c.members.length, chainT: ch ? ch.ref.te : null, chainTf: ch ? ch.ref.tf : null};
-      if(c.k > 0 && ch && ch.peak > 0){
-        const b1 = bar4Of(ch.ref.te);
-        ev.peak = ch.peak; ev.peakT = ch.peakT; ev.tc = ch.tc;
-        ev.pb2 = (r.o / ch.peak - 1) * 100;
-        ev.pbNow = finite(lastC) ? (lastC / ch.peak - 1) * 100 : null;
+      if(c.k > 0 && ch && c.pk && c.pk.peak > 0){
+        const b1 = bar4Of(ch.ref.te), pk = c.pk;    // 이 2차 직전 확정 고점 (2차-k → 고점k)
+        ev.peak = pk.peak; ev.peakT = pk.peakT; ev.tc = pk.tc; ev.peakN = pk.n;
+        ev.pb2 = (r.o / pk.peak - 1) * 100;
+        ev.pbNow = finite(lastC) ? (lastC / pk.peak - 1) * 100 : null;
         ev.days12 = (r.te - ch.ref.te) / DAY;
         ev.volRatio = (b1 && b1.v > 0) ? r.v / b1.v : null;
       }
@@ -6535,14 +6546,14 @@ const IGN2 = (()=>{
     });
     const from = now - P.rangeDays*DAY;
     let row = null; for(const ev of events) if(ev.te >= from && (!row || ev.te >= row.te)) row = ev;
-    // 차트 라벨용: 모든 덩어리 (기준 봉 · 태그 없으면 null) + 고점1 확정 사슬
+    // 차트 라벨용: 모든 덩어리 (기준 봉 · 태그 없으면 null) + 고점 확정 사슬 (가장 최근 확정 고점N 하나)
     //  s0/s1 = 덩어리 구간 [첫 멤버 시작, 마지막 멤버 끝) — 1H [t, t+1h) · 4H·스퀴즈 [t, t+4h) · 1D 는 거래량 최대 4H 봉 [te, te+4h) (차트 마커를 그 안 가장 큰 양봉에)
     const span = m=>m.kind==='1d' ? [m.te, m.te + H4] : m.kind==='1h' ? [m.t, m.t + H] : [m.t, m.t + H4];
     const all = {clusters: clusters.map(c=>({t:c.ref.t, te:c.ref.te, tf:c.ref.tf, kind:c.ref.kind, tag:c.tag, chainId: c.chain ? c.chain.id : null,
         s0: Math.min(...c.members.map(m=>span(m)[0])), s1: Math.max(...c.members.map(m=>span(m)[1]))})),
-      chains: chainsAll.filter(ch=>ch.peak > 0).map(ch=>({chainId:ch.id, t0:ch.ref.t, peak:ch.peak, confirmT:ch.tc,
-        t9: Math.max(Math.min(ch.tc + winMs, now), ...clusters.filter(c=>c.chain===ch).map(c=>c.lastTe))}))};   // 확정 사슬 = 2차 창 끝(또는 지금)까지
-    return {events, row, ignitions: ign, chain: chain ? {phase:chain.phase, peak:chain.peak||null, tc:chain.tc} : null, all};
+      chains: chainsAll.filter(ch=>ch.peaks.length).map(ch=>({chainId:ch.id, t0:ch.ref.t, peak:ch.peak, peakN:ch.peaks.length, confirmT:ch.tc,
+        t9: ch.phase==='pN' ? now : ch.phase==='ended' ? Math.max(ch.tc, ...clusters.filter(c=>c.chain===ch).map(c=>c.lastTe)) : Math.max(Math.min(ch.tc + winMs, now), ...clusters.filter(c=>c.chain===ch).map(c=>c.lastTe))}))};   // 다음 2차 대기 = 창 끝(또는 지금)까지 · 고점N 추적 중 = 지금까지 · 추적 중 새 1차로 끝난 사슬 = 마지막 덩어리까지
+    return {events, row, ignitions: ign, chain: chain ? {phase:chain.phase, peak:chain.peak||null, peakN:chain.peaks.length, tc:chain.tc} : null, all};
   }
   const fullP = p=>{ const P = {...DEF, ...(p||{})}; ['p4','d1','sq','h1'].forEach(k=>{ P[k] = {...DEF[k], ...((p||{})[k]||{})}; }); return P; };
   // 1H 점화 가능 4H 봉 (필요조건): 1H 봉 몸통 ≥ X% 이면 그 봉을 담은 4H 고가÷저가−1 ≥ X%,
@@ -6682,7 +6693,7 @@ async function ignConfirm(rows, cfg, onProgress){
   return {rows: [...by.values()], st};
 }
 // 롱 새 규칙 행 값 — 숏 행·실패 행은 전부 null (재스캔 병합 때 예전 값이 남지 않게)
-const IGN2_KEYS = ['ign2Tag','ign2K','ign2Kind','ign2Kinds','ign2Te','ign2T1','ign2T1Tf','ign2Pb2','ign2PbNow','ign2Peak','ign2Days12','ign2VolRatio','ign2SpotX','ign2OiMcap','ign2Mcap','ign2Warn','ign2New','ign2All'];
+const IGN2_KEYS = ['ign2Tag','ign2K','ign2Kind','ign2Kinds','ign2Te','ign2T1','ign2T1Tf','ign2Pb2','ign2PbNow','ign2Peak','ign2PeakN','ign2Days12','ign2VolRatio','ign2SpotX','ign2OiMcap','ign2Mcap','ign2Warn','ign2New','ign2All'];
 const ign2Clear = r=>{ IGN2_KEYS.forEach(k=>{ r[k] = null; }); return r; };
 const IGN2_N4 = 800;          // 4H ≈ 133일: 범위 30 + 2차 창 60 + 14일 + 1차 덩어리·고점 확정 여유
 const BN_KW_BUDGET = 1800;    // 바이낸스 klines 분당 가중치 — 넘으면 쉼 (IP 한도 2400)
@@ -6775,8 +6786,8 @@ function ign2ScanN4(days){
   return Math.max(L1, IGN2_N4);
 }
 // 🧨 한 종목만 새 규칙(롱 1차/2차)으로 탐지 — 스캔과 같은 입력 (4H 봉 수 · 1H 창 · 펀딩 창 · ⚙ 현재 설정 · 범위 = 현재 범위 일수)으로
-//  IGN2.classify 를 한 번 → 덩어리·태그·고점1 은 스캔 행과 같음. 가장 최근 태그만 범위 밖까지 봄 (같은 계산의 events 에서 — 30일보다 오래된 1차 등)
-//  반환: {tag, k, t, tf, te, px0, t1, tf1, peak, warn?, all} | 태그 없음 null (1H 를 다 못 받았으면 {none:true, warn:'1h'})
+//  IGN2.classify 를 한 번 → 덩어리·태그·고점 은 스캔 행과 같음. 가장 최근 태그만 범위 밖까지 봄 (같은 계산의 events 에서 — 30일보다 오래된 1차 등)
+//  반환: {tag, k, t, tf, te, px0, t1, tf1, peak, peakN?, warn?, all} | 태그 없음 null (1H 를 다 못 받았으면 {none:true, warn:'1h'})
 async function ign2DetectOne(ex, sym){
   const now = Date.now();
   const days = (ignDir === 'short' && !ignDaysTouched) ? 30 : ignDays;   // 숏 기본값(7일)이 롱 탐지에 섞이지 않게
@@ -6787,24 +6798,24 @@ async function ign2DetectOne(ex, sym){
   let ev = res.row; for(const e of res.events) if(!ev || e.te >= ev.te) ev = e;   // 범위 안이면 res.row 와 같음
   if(!ev) return warn ? {none: true, warn} : null;
   return {tag: ev.tag, k: ev.k, t: ev.t, tf: ev.tf, te: ev.te, px0: ev.o, t1: ev.chainT, tf1: ev.chainTf || ev.tf,
-          peak: (ev.k > 0 && ev.peak > 0) ? ev.peak : null, ...(warn ? {warn} : {}), all: ign2AllPack(res.all)};
+          peak: (ev.k > 0 && ev.peak > 0) ? ev.peak : null, ...(ev.k > 0 && ev.peak > 0 ? {peakN: ev.peakN || 1} : {}), ...(warn ? {warn} : {}), all: ign2AllPack(res.all)};
 }
 // 탐지 결과 → 즐찾 점화 기록 (oi0 는 비워 두고 ↻·ignFillOi0 가 채움)
 function ign2FavRec(d, ex, src){
   const rec = {t: d.t, tf: d.tf, ex, oi0: null, px0: (d.px0!=null && isFinite(d.px0)) ? d.px0 : null, src, tag: d.tag};
   if(d.t1!=null){ rec.t1 = d.t1; rec.tf1 = d.tf1 || d.tf; }
-  if(d.peak!=null && isFinite(d.peak)) rec.peak = d.peak;
+  if(d.peak!=null && isFinite(d.peak)){ rec.peak = d.peak; rec.peakN = d.peakN || 1; }
   if(d.warn) rec.warn = d.warn;   // '1h' = 1H 이력 일부만 받음 → 1H 점화(특히 1차)를 놓쳤을 수 있음
   if(d.all) rec.all = d.all;      // 차트 라벨용 모든 덩어리
   return rec;
 }
-// IGN2.classify().all → 저장용 (최근 덩어리 IGN2_ALL_MAX 개 · 그 덩어리들이 쓰는 고점1 사슬만)
+// IGN2.classify().all → 저장용 (최근 덩어리 IGN2_ALL_MAX 개 · 그 덩어리들이 쓰는 고점 확정 사슬만 · 사슬 고점 = 가장 최근 확정 고점N)
 const IGN2_ALL_MAX = 60;
 function ign2AllPack(all){
   if(!all || !Array.isArray(all.clusters)) return null;
   const c = all.clusters.slice(-IGN2_ALL_MAX).map(x=>({t:x.t, tf:x.tf, kind:x.kind, tag:x.tag||null, chainId:x.chainId, ...(x.s1 > x.s0 ? {s0:x.s0, s1:x.s1} : {})}));
   const ids = new Set(c.map(x=>x.chainId));
-  const ch = (all.chains||[]).filter(x=>ids.has(x.chainId)).map(x=>({chainId:x.chainId, t0:x.t0, t9:x.t9, peak:x.peak, confirmT:x.confirmT}));
+  const ch = (all.chains||[]).filter(x=>ids.has(x.chainId)).map(x=>({chainId:x.chainId, t0:x.t0, t9:x.t9, peak:x.peak, ...(x.peakN ? {peakN:x.peakN} : {}), confirmT:x.confirmT}));
   return {clusters: c, chains: ch};
 }
 async function ign2Confirm(rows, cfg, onProgress){
@@ -6822,7 +6833,7 @@ async function ign2Confirm(rows, cfg, onProgress){
     r.ignOi = null; r.ignOi0 = null; r.ignOiWhy = why || 'short'; r.ignOiBaseDays = null; r.ignCvd = null;
     if(res){
       r.ign2Tag = res.tag; r.ign2K = res.k; r.ign2Kind = res.kind; r.ign2Kinds = res.kinds; r.ign2Te = res.te; r.ign2T1 = res.chainT; r.ign2T1Tf = res.chainTf;
-      if(res.k > 0){ r.ign2Pb2 = res.pb2; r.ign2PbNow = res.pbNow; r.ign2Peak = res.peak; r.ign2Days12 = res.days12; r.ign2VolRatio = res.volRatio; }
+      if(res.k > 0){ r.ign2Pb2 = res.pb2; r.ign2PbNow = res.pbNow; r.ign2Peak = res.peak; r.ign2PeakN = res.peakN || 1; r.ign2Days12 = res.days12; r.ign2VolRatio = res.volRatio; }
     }
     delete r.ignPending; delete r.ignBars; delete r.ignRes; delete r.ign2B4;
     return r;
@@ -7761,7 +7772,11 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
     // 이 차트 TF에서 ms 를 품는 봉 [t, t+TF) — 불러온 봉보다 오래됐으면 -1
     const barIdx = ms=>{ if(ms==null || !tfMs) return -1; for(let k=bars.length-1; k>=0; k--){ if(bars[k].t <= ms) return (ms < bars[k].t + tfMs) ? k : -1; } return -1; };
     const used = new Set(), peaks = new Set();
-    const peakLine = pk=>{ if(pk!=null && isFinite(pk) && !peaks.has(pk)){ try{ pcs.createPriceLine({price:pk, color:'rgba(240,136,60,.7)', lineWidth:1, lineStyle:LightweightCharts.LineStyle.Dashed, axisLabelVisible:true, title:'고점1'}); peaks.add(pk); }catch(e){} } };
+    // 고점 선은 사슬마다 하나: 스캔 행 사슬(1차 기준 시각 t0)이 이김 — 즐찾/찾기 기록의 같은 사슬 선(예전 고점 포함)은 건너뜀
+    //  예전 기록(사슬 목록 없음)은 1차 시각 t1 로 맞춤 (1D 1차는 t0 = 일봉 시작 · t1 = 그날 거래량 최대 4H → 1일 안이면 같은 사슬)
+    const rowCh = [], DAYMS = 86400e3;
+    const inRowCh = t=>t!=null && rowCh.some(r=>Math.abs(r - t) < DAYMS);
+    const peakLine = (pk, n)=>{ if(pk!=null && isFinite(pk) && !peaks.has(pk)){ try{ pcs.createPriceLine({price:pk, color:'rgba(240,136,60,.7)', lineWidth:1, lineStyle:LightweightCharts.LineStyle.Dashed, axisLabelVisible:true, title:'고점' + (n||1)}); peaks.add(pk); }catch(e){} } };
     // 모든 점화 덩어리 (새 규칙 · all 목록이 있는 스캔 행/기록): 기준 봉마다 하나 · 같은 차트 봉이면 한 마커에 '·' 로 (태그 먼저)
     const KL = {'4h':'4H', '1h':'1H', '1d':'1D', sq:'스퀴즈'};
     const allAt = new Map();   // k → {tags:[], kinds:[]}
@@ -7791,8 +7806,17 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
         else { const l = KL[c.kind] || c.kind; if(!m.kinds.includes(l)) m.kinds.push(l); }
       }
       const t0 = bars.length ? bars[0].t : Infinity, t9 = bars.length ? bars[bars.length-1].t + tfMs : -Infinity;
-      for(const ch of all.chains||[]) if(ch.t0 <= t9 && ch.t9 >= t0) peakLine(ch.peak);   // 불러온 봉과 겹치는 사슬만
+      if(own) for(const ch of all.chains||[]) rowCh.push(ch.t0);
+      for(const ch of all.chains||[]) if(ch.t0 <= t9 && ch.t9 >= t0 && (own || !inRowCh(ch.t0))) peakLine(ch.peak, ch.peakN);   // 불러온 봉과 겹치는 사슬만 · 사슬마다 가장 최근 확정 고점N 하나
       return true;
+    };
+    // 행/기록 자기 사슬의 선 (모든 TF): all 의 그 태그 덩어리 사슬 = 가장 최근 확정 고점N · 못 찾으면(예전 기록) 저장된 고점
+    const ownLine = (all, tag, t, pk, n, t1, own)=>{
+      const cl = all && Array.isArray(all.clusters) ? all.clusters.filter(x=>x.tag===tag) : [];   // 같은 태그가 여러 사슬에 있을 수 있음 → 기준 시각이 같은 것, 없으면 가장 최근
+      const c = cl.find(x=>x.t===t) || cl[cl.length-1] || null;
+      const ch = c && c.chainId!=null ? (all.chains||[]).find(x=>x.chainId===c.chainId) : null;
+      if(!own && (ch ? inRowCh(ch.t0) : inRowCh(t1))) return;   // 스캔 행이 같은 사슬을 이미 그림
+      if(ch && ch.peakN) peakLine(ch.peak, ch.peakN); else peakLine(pk, n);
     };
     const flushAll = ()=>{
       for(const [k, m] of allAt){
@@ -7813,7 +7837,7 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
     const fs = (!g0 && typeof ignFindSess!=='undefined') ? ignFindSess.get(symbol + '|' + exchange) : null;
     const g = g0 || fs;
     const gAll = !!(g && g.tag && g.dir!=='short' && g.all && Array.isArray(g.all.clusters));
-    if(sr && sr.ign2Tag && sr.ign2All){ addAll(sr.ign2All, true); if(sr.ign2K > 0) peakLine(sr.ign2Peak); }   // 행 자기 사슬 고점1 은 모든 TF
+    if(sr && sr.ign2Tag && sr.ign2All){ addAll(sr.ign2All, true); if(sr.ign2K > 0) ownLine(sr.ign2All, sr.ign2Tag, sr.ignT, sr.ign2Peak, sr.ign2PeakN, sr.ign2T1, true); }   // 행 자기 사슬 고점 선은 모든 TF
     else if(sr){
       const k = barIdx(sr.ignT);
       if(sr.ign2Tag){
@@ -7821,7 +7845,7 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
         if(sr.ign2K > 0){
           const k1 = barIdx(sr.ign2T1);
           if(k1 >= 0 && !used.has(k1)){ ignMarks.push({time:t[k1], position:'aboveBar', color:'rgba(240,136,60,.55)', shape:'arrowDown', text:'🧨 1차'}); used.add(k1); }
-          peakLine(sr.ign2Peak);
+          peakLine(sr.ign2Peak, sr.ign2PeakN); if(sr.ign2T1!=null) rowCh.push(sr.ign2T1);
         }
       } else if(k >= 0){
         ignMarks.push({time:t[k], position:'aboveBar', color:'#f0883c', shape:'arrowDown', text: sr.ignDir==='short' ? '🧨▼ 점화' : '🧨 점화'}); used.add(k);
@@ -7829,7 +7853,7 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
     }
     // 2) 즐겨찾기에 저장된 점화 (새 규칙 태그 기록이면 스캔 행과 같은 표시) / 즐찾이 아닌 종목은 이번 세션 🧨 점화 찾기 결과 — 같은 봉이면 스캔 표시만
     flushAll();
-    if(gAll){ addAll(g.all); flushAll(); peakLine(g.peak); }   // 스캔 행이 이미 표시한 봉은 건너뜀
+    if(gAll){ addAll(g.all); flushAll(); if(g.peak!=null) ownLine(g.all, g.tag, g.t, g.peak, g.peakN, g.t1, false); }   // 스캔 행이 이미 표시한 봉은 건너뜀
     else if(g && g.tag && g.dir!=='short'){
       const k = inRow(g.t) ? -1 : barIdx(g.t);
       if(k >= 0 && !used.has(k)){ ignMarks.push({time:t[k], position:'aboveBar', color:'#f0883c', shape:'arrowDown', text:`🧨 ${g.tag}`}); used.add(k); }
@@ -7837,7 +7861,7 @@ async function buildPair(priceEl, rsiEl, symbol, tf, priceH, rsiH, visibleBars, 
         const k1 = inRow(g.t1) ? -1 : barIdx(g.t1);
         if(k1 >= 0 && !used.has(k1)){ ignMarks.push({time:t[k1], position:'aboveBar', color:'rgba(240,136,60,.55)', shape:'arrowDown', text:'🧨 1차'}); used.add(k1); }
       }
-      peakLine(g.peak);
+      if(!inRowCh(g.t1)) peakLine(g.peak, g.peakN);   // 스캔 행이 같은 사슬을 이미 그림
     } else if(g){ const k = inRow(g.t) ? -1 : barIdx(g.t); if(k >= 0 && !used.has(k)) ignMarks.push(g.dir==='short'
           ? {time:t[k], position:'aboveBar', color:'#f0883c', shape:'arrowDown', text:'🧨▼ 점화'}    // 숏: 큰 음봉 위 (하락 시작점)
           : {time:t[k], position:'aboveBar', color:'#f0883c', shape:'arrowDown', text:'🧨 점화'}); }
