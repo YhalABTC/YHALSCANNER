@@ -4085,7 +4085,7 @@ function render(){
     // 🏗️·🎯 줄 — 숫자·짧은 라벨만
     const psLines = (()=>{
       if(!r.ps) return [];
-      const X = r.psSrc==='bb' ? 'BB' : 'BN', T = tfLabel(r.psTf), v = r.psInd || {};
+      const X = (r.psKSrc || r.psSrc)==='bb' ? 'BB' : 'BN', T = tfLabel(r.psTf), v = r.psInd || {};
       const n1 = x=> x==null || !isFinite(x) ? '—' : x.toFixed(1);
       const dim = 'color:var(--dim);background:var(--surface-2)';
       const spotT = _tg(`현물 ${r.psSpot}`, r.psSpot==='?' ? '현물 목록 조회 실패' : `바낸·바빗 현물 USDT (${[r.psSyms.bn, r.psSyms.bb].filter(Boolean).join(' · ')})`, r.psSpot==='없음' ? 'color:#f4c84b;background:rgba(244,200,75,.14);font-weight:700' : '');
@@ -4125,7 +4125,7 @@ function render(){
     const favcondLine = favCondTags(r.symbol) || '';
     const condTx=(()=>{const tx=n=>{const a=n-1; return a===0?'0봉(진행)':a+'봉전';};
       if(r.oidiv && r.oiChg!=null) return `${_odT(r.oidivT0)} → ${_odT(r.oidivT1)}`;
-      if(r.ps) return `${tfLabel(r.psTf)} 완성봉 · ${r.psSrc==='bb'?'BB':'BN'}`;
+      if(r.ps) return `${tfLabel(r.psTf)} 완성봉 · ${(r.psKSrc || r.psSrc)==='bb'?'BB':'BN'}`;
       if(r.ign && r.ignT!=null) return `${tfLabel(r.ignTf)} 점화`;   // 경과는 🧨 줄 '점화 후 N일 (N봉)' 태그
       return r.resist ? tx(r.retestN)+' 관통' : (r.support ? tx(r.retestN)+' 지지' : (r.seq ? `R${tx(r.retestN2)}→P${tx(r.retestN)}` : (r.retestN2!=null ? tx(r.retestN)+'·'+tx(r.retestN2) : tx(r.retestN))));})();
     const fnd = r.funding!=null ? `<span style="color:${r.funding>0?'#e0584f':(r.funding<0?'#46cd8a':'var(--dim)')}">${r.funding>0?'+':''}${r.funding.toFixed(3)}%</span>` : '–';
@@ -4788,32 +4788,124 @@ function psInd(bars, tf, now){
 }
 const PS_NBARS = 300;   // RSI·MACD 수렴 여유 (바낸 가중치 2)
 // 바이빗 공개 API IP 한도 5초 600회 → 이 모드의 바이빗 종목별 요청은 5초 450회 안에서만 (기존 모드는 그대로)
+//  한도 응답(10006·429·403)을 받으면 이번 스캔 동안 상한을 0.7배씩 낮춤 (최소 100) — 휴대폰·공유 IP 대비
 const psBbHits = [];
+let psBbCap = 450;
 async function psBbWait(){
   for(;;){
+    await psCoolWait('bb');
     const now = performance.now(); while(psBbHits.length && psBbHits[0] < now - 5000) psBbHits.shift();
-    if(psBbHits.length < 450){ psBbHits.push(now); return; }
+    if(psBbHits.length < psBbCap){ psBbHits.push(now); return; }
     await new Promise(r=>setTimeout(r, Math.max(20, psBbHits[0] + 5000 - now)));
   }
 }
+// 거래소별 쉬는 시각 — 한도 응답 뒤 그 거래소 요청 전부 잠시 멈춤 (리셋 힌트 있으면 그만큼, 없으면 기본값)
+const psCool = {bn: 0, bb: 0};
+const psSleep = ms => new Promise(r=>setTimeout(r, ms));
+async function psCoolWait(k){ for(let w = psCool[k] - performance.now(); w > 0; w = psCool[k] - performance.now()) await psSleep(Math.min(w, 1000)); }
+const PS_RATE = {bn: [429, 418], bb: [10006, 429, 403]};
+function psCoolSet(k, code, hintMs){
+  const def = k==='bb' ? 5000 : (code===418 ? 60000 : 10000);
+  const ms = Math.min(120000, Math.max(1000, hintMs > 0 ? hintMs : def));
+  psCool[k] = Math.max(psCool[k], performance.now() + ms);
+  if(k==='bb') psBbCap = Math.max(100, Math.floor(psBbCap * 0.7));
+}
+function psScanReset(){ psCool.bn = 0; psCool.bb = 0; psBbCap = 450; }
+// 실패 이유 (짧은 라벨): 네트워크(연결·CORS) · HTTP 코드 · 바빗 retCode · 응답(형식) · 빈값
+const psErr = (why, hintMs)=>{ const e = new Error('ps ' + why); e.why = String(why); e.hintMs = hintMs || 0; return e; };
+function psWhy(err){
+  if(!err) return '응답';
+  if(err.why) return err.why;
+  if(err.code!=null) return String(err.code);
+  if(err instanceof TypeError) return '네트워크';
+  return '응답';
+}
+function psRetryHint(r){
+  try{ const ra = r.headers.get('Retry-After'); if(ra && isFinite(+ra)) return +ra * 1000;
+    const rs = r.headers.get('X-Bapi-Limit-Reset-Timestamp'); if(rs && isFinite(+rs)) return +rs - Date.now(); }catch(e){}
+  return 0;
+}
+async function psFetchJ(url){
+  let r; try{ r = await fetch(url); }catch(e){ throw psErr('네트워크'); }
+  if(!r.ok){ const code = r.status; try{ await r.text(); }catch(e){} throw psErr(code >= 500 ? '5xx' : code, psRetryHint(r)); }
+  try{ return {j: await r.json(), r}; }catch(e){ throw psErr('응답'); }
+}
+// 캔들 1회 — 기존 어댑터와 같은 URL·같은 변환. 실패면 이유 달린 오류 (한도면 그 거래소 쉼)
 async function psKlines(src, sym, tf){
+  if(src==='bn') await psCoolWait('bn');
   if(src==='bn') await bnKwWait(bnKlineW(PS_NBARS)); else await psBbWait();
-  return EX[PS_EXN[src]].klines(sym, tf, PS_NBARS);
+  try{
+    if(src==='bn'){
+      const iv = {'15m':'15m','1h':'1h','4h':'4h','1d':'1d'}[tf];
+      BN_KW.push({at: performance.now(), w: bnKlineW(PS_NBARS)});
+      const {j} = await psFetchJ(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${iv}&limit=${PS_NBARS}`);
+      if(!Array.isArray(j)) throw psErr(j && j.code!=null ? 'c' + j.code : '응답');
+      if(!j.length) throw psErr('빈값');
+      return j.map(k=>({t:k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5], tb:+k[9]}));
+    }
+    const iv = {'15m':'15','1h':'60','4h':'240','1d':'D'}[tf];
+    const {j, r} = await psFetchJ(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${sym}&interval=${iv}&limit=${PS_NBARS}`);
+    if(j && j.retCode===10006) throw psErr(10006, psRetryHint(r));
+    const list = j && j.result && j.result.list;
+    if(!Array.isArray(list)) throw psErr(j && j.retCode ? 'rc' + j.retCode : '응답');
+    if(!list.length) throw psErr('빈값');
+    return list.slice().reverse().map(k=>({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+  }catch(err){
+    const why = psWhy(err);
+    if(PS_RATE[src].map(String).includes(why)) psCoolSet(src, +why, err.hintMs);
+    throw psErr(why);
+  }
 }
 // 1h OI 스냅샷 (60개 = 지금·−24h·−48h + 거래소 간 최신 스냅샷 시차 ~10시간까지). 바낸 /futures/data 5분 1000회 한도 → 900 넘으면 기다림
-async function psOiSnaps(e, onWait){
-  const per = FLOW.periodOf('1h'), out = {};
+//  only = 이 거래소들만 (재시도) · e._oiRaw 에 거래소별 결과 보관 · e._oiErr 에 실패 이유
+async function psOiSnaps(e, onWait, only){
+  const per = FLOW.periodOf('1h'), out = e._oiRaw || (e._oiRaw = {});
+  e._oiErr = e._oiErr || {};
   for(const k of ['bn','bb']){
     const L = e[k]; if(!L) continue;
+    if(only && !only.includes(k)) continue;
     if(k==='bn'){
+      await psCoolWait('bn');
       for(let w = FLOW.bnDataWaitMs(900); w > 0; w = FLOW.bnDataWaitMs(900)){ if(onWait) onWait(w); await new Promise(r=>setTimeout(r, Math.min(w, 5000))); }
     }else await psBbWait();
     try{
       const {snaps} = await FLOW.fetchOIRecent(PS_EXN[k], L.sym, per, 60);
       out[k] = new Map(snaps.map(x=>[x.ts, x.oi * L.mult]));   // 코인 수량으로 (1000PEPE 1계약 = PEPE 1000개)
-    }catch(err){ out[k] = null; }
+      delete e._oiErr[k];
+    }catch(err){
+      out[k] = null; const why = psWhy(err); e._oiErr[k] = why;
+      if(PS_RATE[k].map(String).includes(why)) psCoolSet(k, +why, 0);
+    }
   }
   return out;
+}
+// 캔들 — 원래 거래소 실패면 다른 거래소(상장돼 있으면)로. e._kSrc = 실제 받은 거래소 · e._kErr = 거래소별 마지막 실패 이유
+async function psKlinesAny(e, tf, now){
+  const k0 = psSrc(e), order = [k0].concat(['bn','bb'].filter(k=>k!==k0 && e[k]));
+  e._kErr = {};
+  for(const k of order){
+    try{ const b = await psKlines(k, e[k].sym, tf); e._bars = b; e._kSrc = k; e._ind = psInd(b, tf, now); e._kErr = null; return true; }
+    catch(err){ e._kErr[k] = psWhy(err); }
+  }
+  e._bars = null; e._kSrc = null; e._ind = null; return false;
+}
+// 남은 실패 재시도 — 최대 2회 · 동시 3 · 2초/5초 쉬고 (거래소 쉼 시각도 지킴)
+async function psRetry(list, fn, onRound){
+  for(let round = 1; round <= 2; round++){
+    const left = list();
+    if(!left.length) return;
+    if(onRound) onRound(round, left.length);
+    await psSleep(round===1 ? 2000 : 5000);
+    await pool(left, 3, async x=>{ await fn(x); return null; }, ()=>{});
+  }
+}
+// 실패 이유 집계 라벨: '캔들 실패 12 (BN 네트워크 9 · BB 10006 3)' — 괄호 안은 거래소별 마지막 시도 이유 (한 종목이 두 거래소 모두 실패면 둘 다 셈)
+function psFailLabel(lab, items, errKey){
+  if(!items.length) return '';
+  const c = new Map();
+  for(const e of items) for(const [k, why] of Object.entries(e[errKey] || {})) { const key = `${PS_EXL[k]} ${why}`; c.set(key, (c.get(key)||0) + 1); }
+  const parts = [...c.entries()].sort((a,b)=>b[1]-a[1] || (a[0]<b[0]?-1:1)).map(([k,n])=>`${k} ${n}`);
+  return `${lab} ${items.length}${parts.length ? ` (${parts.join(' · ')})` : ''}`;
 }
 // 요청 수 집계 — 스캔 동안 리소스 타이밍으로 호스트별로 셈 (캐시 적중은 요청이 아니므로 안 셈)
 function psReqCounter(){
@@ -4835,6 +4927,7 @@ async function psScanMain(cfg, opts){
   bar(0, 1); st('종목 목록 불러오는 중… (바낸·바빗)');
   $('results').innerHTML = '';
   const rc = psReqCounter();
+  psScanReset();
   let mk;
   try{ mk = await psMarkets(isP); }catch(e){ mk = {M: new Map(), bnOk: false, bbOk: false}; }
   if(!mk.bnOk && !mk.bbOk){
@@ -4855,14 +4948,19 @@ async function psScanMain(cfg, opts){
   let rows = [];
   const conc = Math.max(1, Math.min(20, cfg.conc||10));
   const spotOf = async e=>psSpotLabel(e, await psSpotList('bn'), await psSpotList('bb'));
-  cnt.oiFail = 0; cnt.kFail = 0;
-  const oiOf = async (e, lab)=>{ const sn = await psOiSnaps(e, w=>st(`${lab} · 바이낸스 OI 한도 대기 ${Math.ceil(w/1000)}초`));
-    if(Object.values(sn).some(m=>m==null)) cnt.oiFail++;   // 조회 실패 (상장 없음과 구분) — 🏗️ 에선 OI — 로 맨 아래
-    return psOiCalc(sn); };
-  const klOf = async e=>{ const k = psSrc(e); let b = null;
-    try{ b = await psKlines(k, e[k].sym, tf); }catch(err){ b = null; }
-    if(!Array.isArray(b) || !b.length){ cnt.kFail++; e._ind = null; return; }
-    e._bars = b; e._ind = psInd(b, tf, now); };
+  const oiOf = async (e, lab, only)=>{ const sn = await psOiSnaps(e, w=>st(`${lab} · 바이낸스 OI 한도 대기 ${Math.ceil(w/1000)}초`), only);
+    e._oi = psOiCalc(sn); return e._oi; };
+  const oiBad = e=>!!(e._oiRaw && Object.values(e._oiRaw).some(m=>m==null));   // 조회 실패 (상장 없음과 구분) — 🏗️ 에선 OI — 로 맨 아래
+  // OI 실패 재시도 (실패한 거래소만) → 남은 실패 수·이유
+  const oiRetry = async (list, lab)=>{
+    await psRetry(()=>list.filter(oiBad), e=>oiOf(e, lab, Object.keys(e._oiRaw).filter(k=>e._oiRaw[k]==null)), (n, m)=>st(`${lab} 재시도 ${n}/2 · ${m}개`));
+    const bad = list.filter(oiBad); cnt.oiFail = bad.length; cnt.oiWhy = psFailLabel('OI 실패', bad, '_oiErr'); };
+  const klOf = async e=>{ await psKlinesAny(e, tf, now); return !!e._ind; };
+  // 캔들 실패 재시도 (양쪽 거래소) → 남은 실패 수·이유 · 다른 거래소로 받은 수
+  const klRetry = async (list, lab)=>{
+    await psRetry(()=>list.filter(e=>!e._bars), klOf, (n, m)=>st(`${lab} 재시도 ${n}/2 · ${m}개`));
+    const bad = list.filter(e=>!e._bars); cnt.kFail = bad.length; cnt.kWhy = psFailLabel('캔들 실패', bad, '_kErr');
+    cnt.kAlt = list.filter(e=>e._bars && e._kSrc && e._kSrc!==psSrc(e)).length; };
   let spotFail = [];
   if(isP){
     // 필터 없음 — 전 종목: 현물 목록 (세션 캐시) · 펀딩 (목록에 이미 있음) → OI (종목별) → 4H 캔들 (종목별)
@@ -4881,22 +4979,28 @@ async function psScanMain(cfg, opts){
     }
     if(bnIvFail) cnt.ivFail = true;
     st(`대상 ${nUni} · OI 0/${nUni}`);
-    await pool(coins, conc, async e=>{ e._oi = await oiOf(e, `OI`); return null; },
+    await pool(coins, conc, async e=>{ await oiOf(e, `OI`); return null; },
       (d, t)=>{ bar(d, t); st(`대상 ${t} · OI ${d}/${t}`); });
+    await oiRetry(coins, 'OI');
     cnt.oi = coins.filter(e=>psMinSeg(e._oi)!=null).length;
     st(`OI ${cnt.oi}/${nUni} · 4H 캔들 0/${nUni}`); bar(0, 1);
     await pool(coins, conc, async e=>{ await klOf(e); return null; }, (d, t)=>{ bar(d, t); st(`OI ${cnt.oi}/${t} · 4H 캔들 ${d}/${t}`); });
+    await klRetry(coins, '4H 캔들');
     rows = coins;
   }else{
     // 🎯 캔들 먼저 (조건) → 통과 종목만 현물·OI (표시)
     st(`대상 <b>${nUni}</b>개 · ${tfLabel(tf)} 캔들 0/${nUni}`);
     const c1 = await pool(coins, conc, async e=>{ await klOf(e); return psSeniorPass(e._ind) ? e : null; }, (d, t, nf)=>{ bar(d, t); st(`대상 ${t} · ${tfLabel(tf)} 캔들 ${d}/${t} · 통과 <b>${nf}</b>`); });
+    { const miss = new Set(coins.filter(e=>!e._bars));
+      await klRetry(coins, `${tfLabel(tf)} 캔들`);
+      coins.forEach(e=>{ if(miss.has(e) && e._ind && psSeniorPass(e._ind)) c1.push(e); }); }   // 재시도로 받은 종목도 조건 확인
     cnt.cond = c1.length;
     if(c1.length){
       const [bnS, bbS] = await Promise.all([psSpotList('bn'), psSpotList('bb')]);
       spotFail = [!bnS && 'BN', !bbS && 'BB'].filter(Boolean);
-      await pool(c1, conc, async e=>{ e._spot = psSpotLabel(e, bnS, bbS); e._oi = await oiOf(e, 'OI (표시)'); return null; },
+      await pool(c1, conc, async e=>{ e._spot = psSpotLabel(e, bnS, bbS); await oiOf(e, 'OI (표시)'); return null; },
         (d, t)=>{ bar(d, t); st(`조건 통과 ${t} · OI (표시) ${d}/${t}`); });
+      await oiRetry(c1, 'OI (표시)');
     }
     rows = c1;
   }
@@ -4906,7 +5010,7 @@ async function psScanMain(cfg, opts){
     const k = psSrc(e), Lx = e[k], v = e._ind;
     const r = {symbol: Lx.sym, vol: Lx.vol||0, ps: mode, psEx: PS_EXN[k], psSrc: k, psTf: tf, psCoin: e.coin,
       psSyms: {bn: e.bn ? e.bn.sym : null, bb: e.bb ? e.bb.sym : null},
-      psSpot: e._spot || '?', psSpotBb: e._spotBb, psOi: e._oi || null, psFund: e._fund || null, psChg: Lx.chg, psInd: v || null,
+      psSpot: e._spot || '?', psSpotBb: e._spotBb, psKSrc: (e._kSrc && e._kSrc!==k) ? e._kSrc : undefined, psOi: e._oi || null, psFund: e._fund || null, psChg: Lx.chg, psInd: v || null,
       funding: (e._fund ? e._fund.rate : (Lx.fund!=null ? Lx.fund : null)), miniTf: tf, rsiNA: true, pxMini: null};
     if(v && e._bars){ try{ const m = miniFromBars(e._bars, {rsiLen: 14, smaF: 9, smaS: 20}, tf, v.i0); if(m){ Object.assign(r, {rO:m.rO, rH:m.rH, rL:m.rL, rC:m.rC, sma9:m.sma9, sma20:m.sma20, rPrev:m.rPrev, pxMini:m.pxMini}); r.rsiNA = false; } }catch(err){} }
     return r;
@@ -4917,7 +5021,7 @@ async function psScanMain(cfg, opts){
     : [`대상 ${q.sScope==='fav' && !restrict ? '즐찾 ' : ''}${nUni}`, `${tfLabel(tf)} 조건 ${cnt.cond}`];
   // 실패 집계 — 빠진 종목이 조용히 사라지지 않게 (숫자·짧은 라벨만)
   const fails = [!mk.bnOk && 'BN 목록 실패', !mk.bbOk && 'BB 목록 실패', spotFail.length && `현물목록 실패 ${spotFail.join('·')}`,
-    cnt.ivFail && '펀딩주기 실패 BN', cnt.oiFail && `OI 실패 ${cnt.oiFail}`, cnt.kFail && `캔들 실패 ${cnt.kFail}`].filter(Boolean);
+    cnt.ivFail && '펀딩주기 실패 BN', cnt.oiFail && cnt.oiWhy, cnt.kAlt && `캔들 다른거래소 ${cnt.kAlt}`, cnt.kFail && cnt.kWhy].filter(Boolean);
   lastPsInfo = `${isP?'🏗️':'🎯'} ${stages.join(' → ')} · 요청 BN ${req.bn} · BB ${req.bb}` + fails.map(x=>' · '+x).join('');
   const cur = {label: scanModeLabel(cfg), cfg: JSON.parse(JSON.stringify(cfg)), minVol: (parseFloat($('minvol').value)||0), count: found.length};
   filterChain = (opts.chain || []).concat([cur]);
@@ -6434,7 +6538,7 @@ const FLOW = (()=>{
   function bnDataUsed(){ const cut = Date.now() - 300e3; while(bnDataHits.length && bnDataHits[0] < cut) bnDataHits.shift(); return bnDataHits.length; }
   // 최근 5분 호출 수가 budget 아래로 내려가기까지 남은 ms (0 = 지금 가능)
   function bnDataWaitMs(budget){ const n = bnDataUsed(); if(n < budget) return 0; return Math.max(0, bnDataHits[n-budget] + 300e3 - Date.now()); }
-  const rateErr = msg => { const e = new Error(msg); e.rateLimited = true; return e; };
+  const rateErr = (msg, code) => { const e = new Error(msg); e.rateLimited = true; if(code!=null) e.code = code; return e; };
   // 최근 limit개 OI 스냅샷 1회 요청 (실시간 점 없음 = 마감된 봉 끝 스냅샷만). 반환 {snaps:[{ts,oi}]}
   async function fetchOIRecent(ex, symbol, period, limit, force){
     const key = `oir|${ex}|${symbol}|${period.k}|${limit}|${Math.floor(Date.now()/period.ms)}`;
@@ -6443,7 +6547,7 @@ const FLOW = (()=>{
     if(ex==='binance'){
       bnDataHits.push(Date.now());
       const r = await fetch(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${symbol}&period=${period.bn}&limit=${Math.min(500, limit)}`);
-      if(r.status===429 || r.status===418) throw rateErr('binance rate limit');
+      if(r.status===429 || r.status===418) throw rateErr('binance rate limit', r.status);
       const j = await r.json();
       if(!Array.isArray(j)) throw new Error((j&&j.msg)||'binance OI error');
       j.forEach(x=>out.push({ts:+x.timestamp, oi:+x.sumOpenInterest}));
@@ -6452,9 +6556,9 @@ const FLOW = (()=>{
       let cursor = '', got = 0, page = 0;
       do{
         const r = await fetch(`https://api.bybit.com/v5/market/open-interest?category=linear&symbol=${symbol}&intervalTime=${period.bb}&limit=${Math.min(200, limit - got)}${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`);
-        if(r.status===429 || r.status===403) throw rateErr('bybit rate limit');
+        if(r.status===429 || r.status===403) throw rateErr('bybit rate limit', r.status);
         const j = await r.json();
-        if(j && j.retCode===10006) throw rateErr('bybit rate limit');
+        if(j && j.retCode===10006) throw rateErr('bybit rate limit', 10006);
         const list = j && j.result && j.result.list;
         if(!Array.isArray(list)) throw new Error((j&&j.retMsg)||'bybit OI error');
         list.forEach(x=>out.push({ts:+x.timestamp, oi:+x.openInterest}));
